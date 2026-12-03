@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Blind email draft review</title>
+  <style>
+    :root{font:16px/1.55 system-ui,sans-serif;color:#16332c;background:#f5f4ed;color-scheme:light}
+    *{box-sizing:border-box}body{margin:0}main{max-width:1350px;margin:auto;padding:clamp(16px,4vw,50px)}
+    header{border-bottom:1px solid #c0cbc0;margin-bottom:18px;padding-bottom:14px}
+    h1,h2{font:normal clamp(28px,5vw,44px)/1.1 Georgia,serif;margin:0 0 10px}
+    h2{font-size:clamp(23px,4vw,32px)}h3,h4,p{margin:0 0 8px}h3{font-size:1rem}
+    h4{margin-top:12px;font-size:.9rem}.case-label,.rating,#progress,header p{color:#486259}
+    article,aside{border:1px solid #c8d2c8;border-radius:8px;background:#fffdf8;
+      padding:clamp(14px,2.5vw,22px);margin:14px 0;overflow-wrap:anywhere}
+    aside,.sent{background:#eaf0e9}.mail{white-space:pre-wrap;line-height:1.65}
+    summary{cursor:pointer;width:fit-content}ul{margin:0 0 12px;padding-left:1.4em}
+    nav,.toolbar,.choices{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0}
+    nav,.toolbar{justify-content:space-between}nav{border-top:1px solid #c0cbc0;padding-top:16px}
+    button,input,textarea{font:inherit;color:inherit}button{border:1px solid #9aaa9f;border-radius:6px;
+      background:#fffdf8;padding:8px 12px;cursor:pointer}
+    button:hover:enabled{border-color:#16332c;background:#eaf0e9}button:disabled{opacity:.55;cursor:default}
+    button:focus-visible,summary:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #237d66;outline-offset:3px}
+    #grading label{display:block}fieldset{border:0;padding:0;margin:0 0 12px}legend{font-weight:600;margin-bottom:4px}#error-note{display:block;max-width:40rem;width:100%;min-height:4rem;margin-top:5px}
+    .comparison{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:12px}
+    .comparison article{margin-top:0}[hidden]{display:none!important}
+    @media(max-width:930px){.comparison{grid-template-columns:1fr;gap:0}.choices button{flex-grow:1}}
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Blind email draft review</h1>
+    <p>Rate each draft as you would in your inbox. Rate how closely each draft sounds like you and whether you would send it. The sent email appears after the drafts for that case are rated.</p>
+  </header>
+  <noscript><p>Enable JavaScript to use this local review.</p></noscript>
+  <div id="review" hidden>
+    <div class="toolbar">
+      <span id="progress" role="status"></span>
+      <button type="button" id="download" disabled>Download ratings</button>
+    </div>
+    <div id="cases"><!-- CASES --></div>
+    <div id="drafts"></div>
+    <div id="grading">
+      <fieldset id="voice"><legend>How closely does this sound like you?</legend>
+        <label><input type="radio" name="voice" value="Sounds like me"> Sounds like me</label>
+        <label><input type="radio" name="voice" value="Close but not quite"> Close but not quite</label>
+        <label><input type="radio" name="voice" value="Does not sound like me"> Does not sound like me</label>
+      </fieldset>
+      <label><input id="error" type="checkbox"> Factual or intent error</label>
+      <label id="error-detail" hidden>What’s wrong? (optional)
+        <textarea id="error-note" maxlength="500"></textarea>
+      </label>
+      <div class="choices" role="group" aria-label="Rate this draft">
+        <button type="button" data-rating="Send unchanged">Send unchanged</button>
+        <button type="button" data-rating="Minor edits">Minor edits</button>
+        <button type="button" data-rating="Rewrite">Rewrite</button>
+      </div>
+    </div>
+    <div id="sent"></div>
+    <nav aria-label="Case navigation">
+      <button type="button" id="previous">Previous case</button>
+      <button type="button" id="next">Next case</button>
+    </nav>
+  </div>
+</main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const sections = [...document.querySelectorAll('.case')];
+const buttons = [...document.querySelectorAll('[data-rating]')];
+const choices = buttons.map(button => button.dataset.rating);
+const letters = LETTERS_JSON;
+const voiceInputs = [...document.querySelectorAll('[name="voice"]')];
+const voiceChoices = voiceInputs.map(input => input.value);
+const reviewId = 'REVIEW_ID';
+const storageKey = 'email-voice-voice-and-sendability-' + reviewId;
+let saved;
+try { saved = JSON.parse(localStorage.getItem(storageKey)); } catch {}
+const scores = Object.fromEntries(sections.map(section => [
+  section.dataset.case,
+  Object.fromEntries(letters.map(letter => {
+    const prior = saved?.[section.dataset.case]?.[letter];
+    return [letter, choices.includes(prior?.rating) && voiceChoices.includes(prior.voice) ? {
+      rating: prior.rating,
+      voice: prior.voice,
+      factual_or_intent_error: prior.factual_or_intent_error === true,
+      note: typeof prior.note === 'string' ? prior.note.slice(0, 500) : '',
+    } : null];
+  })),
+]));
+const getRow = index => scores[sections[index].dataset.case];
+const unfinished = sections.findIndex((_, index) => letters.some(letter => !getRow(index)[letter]));
+let current = unfinished < 0 ? 0 : unfinished;
+
+function renderDraft(index, template, result) {
+  const article = document.createElement('article');
+  const heading = document.createElement('h3');
+  heading.textContent = `Draft ${letters[index]}`;
+  heading.tabIndex = -1;
+  article.append(heading);
+  if (result) {
+    const rating = document.createElement('p');
+    rating.className = 'rating';
+    rating.textContent = result.rating + ' · ' + result.voice + (result.factual_or_intent_error ? ' · Error flagged' : '');
+    article.append(rating);
+  }
+  article.append(template.content.cloneNode(true));
+  return article;
+}
+
+function draw() {
+  sections.forEach((section, index) => { section.hidden = index !== current; });
+  const templates = sections[current].querySelectorAll('template');
+  const row = getRow(current);
+  const pending = letters.findIndex(letter => !row[letter]);
+  const complete = pending < 0;
+  const indices = complete ? letters.map((_, index) => index) : [pending];
+  const drafts = byId('drafts');
+  drafts.classList.toggle('comparison', complete);
+  drafts.replaceChildren(...indices.map(index => renderDraft(index, templates[index], row[letters[index]])));
+  byId('grading').hidden = complete;
+  voiceInputs.forEach(input => { input.checked = false; });
+  buttons.forEach(button => { button.disabled = true; });
+  byId('error').checked = false;
+  byId('error-detail').hidden = true;
+  byId('error-note').value = '';
+  byId('sent').replaceChildren(...(complete ? [templates[letters.length].content.cloneNode(true)] : []));
+  const count = Object.values(scores).reduce((total, item) => total + letters.filter(letter => item[letter]).length, 0);
+  byId('progress').textContent = `${count} of ${sections.length * letters.length} drafts rated`;
+  byId('download').disabled = count === 0;
+  byId('previous').disabled = current === 0;
+  byId('next').disabled = current === sections.length - 1;
+}
+
+voiceInputs.forEach(input => input.addEventListener('change', () => {
+  buttons.forEach(button => { button.disabled = false; });
+}));
+
+byId('error').addEventListener('change', () => {
+  byId('error-detail').hidden = !byId('error').checked;
+});
+
+buttons.forEach(button => button.addEventListener('click', () => {
+  const row = getRow(current);
+  const pending = letters.find(letter => !row[letter]);
+  const voice = voiceInputs.find(input => input.checked)?.value;
+  if (!pending || !voice) return;
+  const flagged = byId('error').checked;
+  row[pending] = {
+    rating: button.dataset.rating,
+    voice,
+    factual_or_intent_error: flagged,
+    note: flagged ? byId('error-note').value.trim() : '',
+  };
+  try { localStorage.setItem(storageKey, JSON.stringify(scores)); } catch {}
+  draw();
+  (byId('sent').querySelector('h3') || byId('drafts').querySelector('h3')).focus();
+}));
+
+function goTo(index) {
+  current = index;
+  draw();
+  sections[current].querySelector('h2').focus();
+  window.scrollTo(0, 0);
+}
+
+byId('previous').addEventListener('click', () => goTo(current - 1));
+byId('next').addEventListener('click', () => goTo(current + 1));
+byId('download').addEventListener('click', () => {
+  const report = {
+    review_id: reviewId,
+    ratings: sections.map(section => ({case: section.dataset.case, ...scores[section.dataset.case]})),
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2) + '\n'], {type: 'application/json'}));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `email-voice-ratings-${reviewId.slice(0, 8)}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+draw();
+byId('review').hidden = false;
+</script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+[project]
+name = "email-voice-local"
+version = "0.1.0"
+description = "Turn your own Gmail Takeout into a private email voice LoRA and blind review"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+email-voice = "email_voice.cli:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+email_voice = ["*.html", "annotation-prompt.txt"]
